@@ -6,7 +6,11 @@ import pandas as pd
 import streamlit as st
 
 
-st.set_page_config(page_title="AdaBoost 预测", page_icon="📊")
+st.set_page_config(
+    page_title="Negative Emotions in Primiparous Women",
+    page_icon="📊",
+    layout="centered",
+)
 
 FEATURE_NAMES = [
     "Resilience",
@@ -16,6 +20,11 @@ FEATURE_NAMES = [
     "Postpartum pain",
 ]
 
+CLASS_LABELS = {
+    0: "Absence of negative emotions",
+    1: "Presence of negative emotions",
+}
+
 
 @st.cache_resource
 def load_model():
@@ -23,32 +32,60 @@ def load_model():
     return joblib.load(model_path)
 
 
-st.title("AdaBoost 预测")
-st.caption("请按模型训练时的计分方式和单位输入各项特征。")
+st.title("Negative Emotions in Primiparous Women")
+st.subheader("Individual Prediction")
+st.caption(
+    "Enter the participant's scores using the same scoring procedures "
+    "and units applied during model development."
+)
 
 try:
     model = load_model()
 except Exception as exc:
-    st.error(f"模型加载失败：{exc}")
+    st.error(f"The prediction model could not be loaded: {exc}")
     st.stop()
 
+
 with st.form("prediction_form"):
-    resilience = st.number_input("心理韧性（Resilience）", value=0.0)
-    family_support = st.number_input("家庭支持（Family support）", value=0.0)
-    psychological_birth_trauma = st.number_input(
-        "心理分娩创伤（Psychological birth trauma）", value=0.0
-    )
-    intrapartum_pain = st.number_input(
-        "分娩期疼痛（Intrapartum pain）", value=0.0
-    )
-    postpartum_pain = st.number_input(
-        "产后疼痛（Postpartum pain）", value=0.0
+    st.markdown("### Participant Characteristics")
+
+    resilience = st.number_input(
+        "Resilience",
+        value=0.0,
+        format="%.2f",
     )
 
-    submitted = st.form_submit_button("开始预测")
+    family_support = st.number_input(
+        "Family support",
+        value=0.0,
+        format="%.2f",
+    )
+
+    psychological_birth_trauma = st.number_input(
+        "Psychological birth trauma",
+        value=0.0,
+        format="%.2f",
+    )
+
+    intrapartum_pain = st.number_input(
+        "Intrapartum pain",
+        value=0.0,
+        format="%.2f",
+    )
+
+    postpartum_pain = st.number_input(
+        "Postpartum pain",
+        value=0.0,
+        format="%.2f",
+    )
+
+    submitted = st.form_submit_button(
+        "Generate Prediction",
+        use_container_width=True,
+    )
+
 
 if submitted:
-    # 严格保持训练特征顺序
     features = pd.DataFrame(
         [[
             resilience,
@@ -61,36 +98,76 @@ if submitted:
     )
 
     try:
-        # 训练时使用 DataFrame 的模型保留列名；
-        # 训练时使用数组的模型传入数组。
         model_input = (
             features
             if hasattr(model, "feature_names_in_")
             else features.to_numpy()
         )
 
-        probabilities = model.predict_proba(model_input)[0]
+        probabilities = np.asarray(
+            model.predict_proba(model_input)[0]
+        )
         classes = np.asarray(model.classes_)
 
-        # 概率所在列对应 classes_ 中的类别
-        predicted_index = int(np.argmax(probabilities))
-        predicted_class = classes[predicted_index]
+        if set(classes.tolist()) != {0, 1}:
+            raise ValueError(
+                "The model must use class labels 0 and 1."
+            )
 
-        st.success(f"预测类别：{predicted_class}")
+        predicted_index = int(np.argmax(probabilities))
+        predicted_class = int(classes[predicted_index])
+
+        positive_index = int(np.flatnonzero(classes == 1)[0])
+        positive_probability = float(probabilities[positive_index])
+
+        st.divider()
+        st.subheader("Prediction Results")
+
         st.metric(
-            "预测类别对应概率",
-            f"{probabilities[predicted_index]:.2%}",
+            label="Predicted Probability of Negative Emotions",
+            value=f"{positive_probability:.1%}",
         )
 
-        st.subheader("各类别预测概率")
+        st.markdown(
+            f"**Predicted classification:** "
+            f"{CLASS_LABELS[predicted_class]} "
+            f"(Class {predicted_class})"
+        )
+
+        if predicted_class == 1:
+            st.info(
+                "Based on the entered characteristics, the model predicts "
+                "that this primiparous woman experiences negative emotions."
+            )
+        else:
+            st.info(
+                "Based on the entered characteristics, the model predicts "
+                "that this primiparous woman does not experience "
+                "negative emotions."
+            )
+
+        st.caption(
+            "The predicted classification corresponds to the class "
+            "with the highest predicted probability."
+        )
+
+        probability_table = pd.DataFrame({
+            "Class": [int(label) for label in classes],
+            "Outcome": [
+                CLASS_LABELS[int(label)] for label in classes
+            ],
+            "Predicted Probability": [
+                f"{probability:.1%}"
+                for probability in probabilities
+            ],
+        })
+
+        st.markdown("#### Class Probabilities")
         st.dataframe(
-            pd.DataFrame({
-                "类别": classes,
-                "预测概率": [f"{p:.2%}" for p in probabilities],
-            }),
+            probability_table,
             hide_index=True,
             use_container_width=True,
         )
 
     except Exception as exc:
-        st.error(f"预测失败：{exc}")
+        st.error(f"The prediction could not be generated: {exc}")
